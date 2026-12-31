@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 
 import 'package:online17000ft_new/components/responsive_helper.dart';
@@ -7,7 +7,6 @@ import 'package:online17000ft_new/components/snackbar.dart';
 import 'package:online17000ft_new/forms/change_password/change_password.dart';
 import 'package:online17000ft_new/profile/profile_page.dart';
 import '../login/login_screen.dart';
-import '../theme/theme_controller.dart';
 import 'app_version.dart';
 import 'color_const.dart';
 import '../shared_preferences/shared_preferences.dart';

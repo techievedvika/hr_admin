@@ -41,8 +41,6 @@ class _DailyAllowanceState extends State<DailyAllowance> {
   int get totalNightsSelected =>
       nightChecked.values.where((v) => v == true).length;
 
-  int get totalDA =>
-      (totalDaysSelected + totalNightsSelected) * controller.daRate;
 
   Future<void> loadUserData() async {
     final data = await UserSession.getUserData();
@@ -51,12 +49,14 @@ class _DailyAllowanceState extends State<DailyAllowance> {
     final empId = int.tryParse(userData?['emp_id'].toString() ?? "0") ?? 0;
     await controller.loadEmployeeDa(empId);
 
+    if (!mounted) return;
     await controller.loadTourIds(empId);
+    if (mounted) setState(() {});
   }
 
   Future<void> loadData() async {
-    controller.loadStates();
-    setState(() {});
+    await controller.loadStates();
+    if (mounted) setState(() {});
   }
 
   @override
@@ -86,6 +86,7 @@ class _DailyAllowanceState extends State<DailyAllowance> {
     controller.daController.clear();
 
     // Clear dropdowns / selections
+    controller.resetStateDa();
     controller.selectedState = null;
     controller.selectedDistrict = null;
     controller.selectedBlock = null;
@@ -145,43 +146,32 @@ class _DailyAllowanceState extends State<DailyAllowance> {
     };
   }
 
-  int _getSummaryDA() {
-    int total = 0;
-
-    dateRange.forEach((date) {
+  List<Map<String, dynamic>> _buildDateSelectionJson(DaRates rates) {
+    return dateRange.map((date) {
       final key = _dateKey(date);
-
-      bool isDay = dayChecked[key] ?? false;
-      bool isNight = nightChecked[key] ?? false;
-      bool isMeal = mealChecked[key] ?? false;
-
-      // For NA the rate depends on the city, so it is 0 until one is chosen
-      int baseRate =
-          isNA
-              ? (controller.selectedDistrict == null
-                  ? 0
-                  : controller.stateDaRate)
-              : controller.daRate;
-
-      int dailyDA = 0;
-
-      // ------ APPLY RULES ------
-      if (isDay && isNight) {
-        dailyDA = baseRate * 2; // Day + Night = double DA
-      } else if (isDay || isNight) {
-        dailyDA = baseRate; // Only Day or Night = single DA
-      }
-
-      // Meal → Half the DA only for this day
-      if (dailyDA > 0 && isMeal) {
-        dailyDA = (dailyDA / 2).round();
-      }
-
-      total += dailyDA;
-    });
-
-    return total;
+      return rates.dateEntry(
+        date: key,
+        day: dayChecked[key] ?? false,
+        night: nightChecked[key] ?? false,
+        meal: mealChecked[key] ?? false,
+      );
+    }).toList();
   }
+
+  int _getSummaryPaise() {
+    final rates = controller.activeRates;
+    if (rates == null) return 0;
+    return dateRange.fold<int>(0, (total, date) {
+      final key = _dateKey(date);
+      return total + rates.dateTotal(
+        day: dayChecked[key] ?? false,
+        night: nightChecked[key] ?? false,
+        meal: mealChecked[key] ?? false,
+      );
+    });
+  }
+
+  String _getSummaryDA() => formatDaPaise(_getSummaryPaise());
 
   @override
   Widget build(BuildContext context) {
@@ -247,65 +237,67 @@ class _DailyAllowanceState extends State<DailyAllowance> {
                       child: Obx(() {
                         return controller.isTourLoading.value
                             ? DropdownLoader(
-                              accentColor: Colors.purple.shade400,
-                            )
+                          accentColor: Colors.purple.shade400,
+                        )
                             : CustomDropdown(
-                              value: controller.selectedTourId,
-                              hintText: 'Select Tour ID',
-                              items: ['NA', ...controller.tourIds],
-                              accentColor: Colors.purple.shade400,
-                              onChanged: (String? newValue) async {
-                                // 🔥 Always clear everything whenever Tour ID changes
-                                clearAllDAFields();
+                          value: controller.selectedTourId,
+                          hintText: 'Select Tour ID',
+                          items: ['NA', ...controller.tourIds],
+                          accentColor: Colors.purple.shade400,
+                          onChanged: (String? newValue) async {
+                            // 🔥 Always clear everything whenever Tour ID changes
+                            clearAllDAFields();
 
-                                setState(() {
-                                  controller.selectedTourId = newValue;
-                                  controller.tourIdController.text =
-                                      newValue ?? '';
-                                });
+                            setState(() {
+                              controller.selectedTourId = newValue;
+                              controller.tourIdController.text =
+                                  newValue ?? '';
+                            });
 
-                                // ----------------------------------------
-                                // CASE 1: NA SELECTED → MANUAL ENTRY MODE
-                                // ----------------------------------------
-                                if (newValue == "NA") {
-                                  setState(() {
-                                    showLocationFields = true;
-                                  });
+                            // ----------------------------------------
+                            // CASE 1: NA SELECTED → MANUAL ENTRY MODE
+                            // ----------------------------------------
+                            if (newValue == "NA") {
+                              setState(() {
+                                showLocationFields = true;
+                                isDateLoading = false;
+                              });
 
-                                  return;
-                                }
+                              return;
+                            }
 
-                                // ----------------------------------------
-                                // CASE 2: Valid Tour → Auto Fill
-                                // ----------------------------------------
-                                setState(
+                            // ----------------------------------------
+                            // CASE 2: Valid Tour → Auto Fill
+                            // ----------------------------------------
+                            setState(
                                   () => isDateLoading = true,
-                                ); // 🔥 Start loader for From & To dates
+                            ); // 🔥 Start loader for From & To dates
 
-                                final selectedTour =
-                                    controller.tourIds.contains(newValue)
-                                        ? (await ApiHelper.getDailyAllowance(
-                                          int.parse(userData?['emp_id']),
-                                        )).firstWhere(
-                                          (tour) => tour.tourId == newValue,
-                                        )
-                                        : null;
+                            final selectedTour =
+                            controller.tourIds.contains(newValue)
+                                ? (await ApiHelper.getDailyAllowance(
+                              int.parse(userData?['emp_id']),
+                            )).firstWhere(
+                                  (tour) => tour.tourId == newValue,
+                            )
+                                : null;
 
-                                if (selectedTour != null) {
-                                  setState(() {
-                                    controller.fromDateController.text =
-                                        selectedTour.dateFrom;
-                                    controller.toDateController.text =
-                                        selectedTour.dateTo;
-                                    controller.calculateNumberOfDays();
-                                    _buildDateRange();
-                                  });
-                                }
+                            if (!mounted || controller.selectedTourId != newValue) return;
+                            if (selectedTour != null) {
+                              setState(() {
+                                controller.fromDateController.text =
+                                    selectedTour.dateFrom;
+                                controller.toDateController.text =
+                                    selectedTour.dateTo;
+                                controller.calculateNumberOfDays();
+                                _buildDateRange();
+                              });
+                            }
 
-                                // 🔥 TURN OFF DATE LOADER
-                                setState(() => isDateLoading = false);
-                              },
-                            );
+                            // 🔥 TURN OFF DATE LOADER
+                            setState(() => isDateLoading = false);
+                          },
+                        );
                       }),
                     ),
 
@@ -319,22 +311,22 @@ class _DailyAllowanceState extends State<DailyAllowance> {
                         color: Colors.pink.shade400,
                         label: 'From',
                         child:
-                            isDateLoading
-                                ? DropdownLoader(
-                                  accentColor: Colors.pink.shade400,
-                                )
-                                : CustomDatePicker(
-                                  controller: controller.fromDateController,
-                                  hintText: "Select Date",
-                                  accentColor: Colors.pink.shade400,
-                                  allowFutureDates: false,
-                                  onDateSelected: (_) {
-                                    setState(() {
-                                      controller.calculateNumberOfDays();
-                                      _buildDateRange();
-                                    });
-                                  },
-                                ),
+                        isDateLoading
+                            ? DropdownLoader(
+                          accentColor: Colors.pink.shade400,
+                        )
+                            : CustomDatePicker(
+                          controller: controller.fromDateController,
+                          hintText: "Select Date",
+                          accentColor: Colors.pink.shade400,
+                          allowFutureDates: false,
+                          onDateSelected: (_) {
+                            setState(() {
+                              controller.calculateNumberOfDays();
+                              _buildDateRange();
+                            });
+                          },
+                        ),
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -347,28 +339,28 @@ class _DailyAllowanceState extends State<DailyAllowance> {
                         color: Colors.pink.shade400,
                         label: 'To',
                         child:
-                            isDateLoading
-                                ? DropdownLoader(
-                                  accentColor: Colors.pink.shade400,
-                                )
-                                : CustomDatePicker(
-                                  controller: controller.toDateController,
-                                  hintText: "Select Date",
-                                  allowFutureDates: false,
-                                  accentColor: Colors.pink.shade400,
-                                  firstDate:
-                                      controller.fromDateController.text.isEmpty
-                                          ? null
-                                          : controller.parseDate(
-                                            controller.fromDateController.text,
-                                          ),
-                                  onDateSelected: (_) {
-                                    setState(() {
-                                      controller.calculateNumberOfDays();
-                                      _buildDateRange();
-                                    });
-                                  },
-                                ),
+                        isDateLoading
+                            ? DropdownLoader(
+                          accentColor: Colors.pink.shade400,
+                        )
+                            : CustomDatePicker(
+                          controller: controller.toDateController,
+                          hintText: "Select Date",
+                          allowFutureDates: false,
+                          accentColor: Colors.pink.shade400,
+                          firstDate:
+                          controller.fromDateController.text.isEmpty
+                              ? null
+                              : controller.parseDate(
+                            controller.fromDateController.text,
+                          ),
+                          onDateSelected: (_) {
+                            setState(() {
+                              controller.calculateNumberOfDays();
+                              _buildDateRange();
+                            });
+                          },
+                        ),
                       ),
                     ),
 
@@ -381,27 +373,30 @@ class _DailyAllowanceState extends State<DailyAllowance> {
                         color: Colors.purple.shade400,
                         label: 'State',
                         child:
-                            controller.isStateLoading
-                                ? DropdownLoader(
-                                  accentColor: Colors.purple.shade400,
-                                )
-                                : CustomDropdown(
-                                  value: controller.selectedState,
-                                  hintText: 'Select State',
-                                  items: controller.statesList,
-                                  accentColor: Colors.purple.shade400,
-                                  onChanged: (String? newValue) async {
-                                    setState(() {
-                                      controller.selectedState = newValue;
-                                      controller.selectedDistrict =
-                                          null; // reset city
-                                    });
+                        controller.isStateLoading
+                            ? DropdownLoader(
+                          accentColor: Colors.purple.shade400,
+                        )
+                            : CustomDropdown(
+                          value: controller.selectedState,
+                          hintText: 'Select State',
+                          items: controller.statesList,
+                          accentColor: Colors.purple.shade400,
+                          onChanged: (String? newValue) async {
+                            setState(() {
+                              controller.resetStateDa();
+                              controller.selectedState = newValue;
+                              controller.selectedDistrict = null;
+                              controller.selectedBlock = null;
+                              controller.districts = [];
+                            });
 
-                                    // Load districts for state
-                                    await controller.loadDistricts(newValue!);
-                                    setState(() {});
-                                  },
-                                ),
+                            // Load districts for state
+                            if (newValue == null) return;
+                            await controller.loadDistricts(newValue);
+                            if (mounted) setState(() {});
+                          },
+                        ),
                       ),
                       const SizedBox(height: 16),
 
@@ -411,36 +406,39 @@ class _DailyAllowanceState extends State<DailyAllowance> {
                         color: Colors.teal.shade400,
                         label: 'City',
                         child:
-                            controller.isDistrictLoading
-                                ? DropdownLoader(
-                                  accentColor: Colors.teal.shade400,
-                                )
-                                : CustomDropdown(
-                                  value: controller.selectedDistrict,
-                                  hintText: 'Select City',
-                                  items: controller.districts,
-                                  accentColor: Colors.teal.shade400,
-                                  onChanged: (String? newValue) async {
-                                    setState(() {
-                                      controller.selectedDistrict = newValue;
-                                    });
-                                    final empId =
-                                        int.tryParse(
-                                          userData?['emp_id'].toString() ?? "0",
-                                        ) ??
-                                        0;
-                                    await controller.loadStateDa(
-                                      empId,
-                                      controller.selectedState!,
-                                      newValue!,
-                                    );
+                        controller.isDistrictLoading
+                            ? DropdownLoader(
+                          accentColor: Colors.teal.shade400,
+                        )
+                            : CustomDropdown(
+                          value: controller.selectedDistrict,
+                          hintText: 'Select City',
+                          items: controller.districts,
+                          accentColor: Colors.teal.shade400,
+                          onChanged: (String? newValue) async {
+                            setState(() {
+                              controller.resetStateDa();
+                              controller.selectedDistrict = newValue;
+                            });
+                            final empId =
+                                int.tryParse(
+                                  userData?['emp_id'].toString() ?? "0",
+                                ) ??
+                                    0;
+                            if (newValue == null || controller.selectedState == null) return;
+                            await controller.loadStateDa(
+                              empId,
+                              controller.selectedState!,
+                              newValue,
+                            );
 
-                                    setState(() {
-                                      controller.selectedBlock =
-                                          null; // reset district
-                                    });
-                                  },
-                                ),
+                            if (!mounted) return;
+                            setState(() {
+                              controller.selectedBlock =
+                              null; // reset district
+                            });
+                          },
+                        ),
                       ),
                     ],
 
@@ -656,7 +654,7 @@ class _DailyAllowanceState extends State<DailyAllowance> {
                               ),
                               child: Row(
                                 mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
+                                MainAxisAlignment.spaceBetween,
                                 children: [
                                   Row(
                                     children: [
@@ -733,7 +731,7 @@ class _DailyAllowanceState extends State<DailyAllowance> {
                               ),
                               child: Row(
                                 mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
+                                MainAxisAlignment.spaceBetween,
                                 children: [
                                   Row(
                                     children: [
@@ -812,7 +810,7 @@ class _DailyAllowanceState extends State<DailyAllowance> {
                               ),
                               child: Row(
                                 mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
+                                MainAxisAlignment.spaceBetween,
                                 children: [
                                   Row(
                                     children: [
@@ -1001,125 +999,57 @@ class _DailyAllowanceState extends State<DailyAllowance> {
                             return;
                           }
 
-                          // ----------------------------------------
-                          // BUILD JSON FOR DAY/NIGHT
-                          // ----------------------------------------
-                          List<Map<String, dynamic>> buildDateSelectionJson() {
-                            return dateRange.map((date) {
-                              final key =
-                                  "${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}";
-
-                              return {
-                                "date":
-                                    "${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}",
-
-                                // -------------------------
-                                // MAIN VALUE (1 if any DA)
-                                // -------------------------
-                                "value":
-                                    (dayChecked[key] == true ||
-                                            nightChecked[key] == true)
-                                        ? 1
-                                        : 0,
-
-                                // -------------------------
-                                // Detailed Flags
-                                // -------------------------
-                                "day": dayChecked[key] ?? false,
-                                "night": nightChecked[key] ?? false,
-                                "meal": mealChecked[key] ?? false,
-
-                                // -------------------------
-                                // 1/0 numeric format
-                                // -------------------------
-                                "meal_value": mealChecked[key] == true ? 1 : 0,
-                              };
-                            }).toList();
+                          final rates = controller.activeRates;
+                          if (controller.isStateDaLoading || rates == null) {
+                            customSnackbarPremium(
+                              "Error",
+                              "DA rates not loaded. Please try again.",
+                              "error",
+                            );
+                            setState(() => isSubmitting = false);
+                            return;
                           }
 
-                          final selectedDateJson = buildDateSelectionJson();
+                          final employeeId = userData?['emp_id']?.toString();
+                          if (employeeId == null || employeeId.isEmpty) {
+                            customSnackbarPremium("Error", "Employee ID missing", "error");
+                            setState(() => isSubmitting = false);
+                            return;
+                          }
 
-                          // ----------------------------------------
-                          // FINAL DAYS & NIGHTS
-                          // ----------------------------------------
-                          final String finalNoDays =
-                              totalDaysSelected.toString();
-                          final String finalNoNights =
-                              totalNightsSelected.toString();
-                          final String finalAmount = _getSummaryDA().toString();
-
-                          print("===== DAILY ALLOWANCE SUBMIT DATA =====");
-                          print(
-                            "Tour Type        : ${controller.selectedTourTypeValue}",
-                          );
-                          print(
-                            "State            : ${controller.selectedState}",
-                          );
-                          print(
-                            "District         : ${controller.selectedDistrict}",
-                          );
-                          print(
-                            "Block            : ${controller.selectedBlock}",
-                          );
-                          print(
-                            "From Date        : ${DateFormatterHelper.formatToYMD(controller.fromDateController.text)}",
-                          );
-                          print(
-                            "To Date          : ${DateFormatterHelper.formatToYMD(controller.toDateController.text)}",
-                          );
-                          print("DA Amount        : $finalAmount");
-                          print(
-                            "Place            : ${controller.placeVisitController.text}",
-                          );
-                          print(
-                            "Purpose          : ${controller.purposeVisitController.text}",
-                          );
-                          print(
-                            "Tour ID          : ${controller.selectedTourId}",
-                          );
-                          print("User ID          : ${userData?['emp_id']}");
-                          print(
-                            "Remarks          : ${controller.remarksController.text}",
-                          );
-                          print("No. of Days      : $finalNoDays");
-                          print("No. of Nights    : $finalNoNights");
-                          print("Date Selection JSON:");
-                          print(selectedDateJson);
-                          print("========================================");
-
-                          // ----------------------------------------
-                          // API CALL
-                          // ----------------------------------------
-                          final response = await ApiHelper().insertDailyAllowance(
-                            tourType: controller.selectedTourTypeValue ?? "NA",
-                            isMeal:
-                                "0", // meals are sent per date in dayNightJson
-                            stateName: controller.selectedState ?? "NA",
-                            distName: controller.selectedDistrict ?? "NA",
-                            blockName: controller.selectedBlock ?? "NA",
-
-                            dateFrom: DateFormatterHelper.formatToYMD(
-                              controller.fromDateController.text,
-                            ),
-                            dateTo: DateFormatterHelper.formatToYMD(
-                              controller.toDateController.text,
-                            ),
-
-                            amount: finalAmount,
-                            place: controller.placeVisitController.text,
-                            purpose: controller.purposeVisitController.text,
-
-                            tourId: controller.selectedTourId ?? "NA",
-                            userId: userData?['emp_id'].toString() ?? "NA",
-
-                            remarks: controller.remarksController.text,
-                            noDays: finalNoDays,
-                            noNights: finalNoNights,
-                            dayNightJson: selectedDateJson,
-                          );
-
-                          // STOP LOADING
-                          setState(() => isSubmitting = false);
+                          final selectedDateJson = _buildDateSelectionJson(rates);
+                          final finalAmount = _getSummaryDA();
+                          Map<String, dynamic>? response;
+                          try {
+                            response = await ApiHelper().insertDailyAllowance(
+                              tourType: controller.selectedTourTypeValue ?? "NA",
+                              category: rates.category,
+                              isMeal: "0",
+                              stateName: controller.selectedState ?? "NA",
+                              distName: controller.selectedDistrict ?? "NA",
+                              blockName: controller.selectedBlock ?? "NA",
+                              dateFrom: DateFormatterHelper.formatToYMD(
+                                controller.fromDateController.text,
+                              ),
+                              dateTo: DateFormatterHelper.formatToYMD(
+                                controller.toDateController.text,
+                              ),
+                              amount: finalAmount,
+                              place: controller.placeVisitController.text,
+                              purpose: controller.purposeVisitController.text,
+                              tourId: controller.selectedTourId ?? "NA",
+                              userId: employeeId,
+                              remarks: controller.remarksController.text,
+                              noDays: totalDaysSelected.toString(),
+                              noNights: totalNightsSelected.toString(),
+                              dayNightJson: selectedDateJson,
+                            );
+                          } catch (e) {
+                            debugPrint("DA submission failed: $e");
+                          } finally {
+                            if (mounted) setState(() => isSubmitting = false);
+                          }
+                          if (!mounted) return;
 
                           // ----------------------------------------
                           // HANDLE API RESPONSE
@@ -1133,7 +1063,7 @@ class _DailyAllowanceState extends State<DailyAllowance> {
                             return;
                           }
 
-                          if (response["status"] == 1) {
+                          if (response["status"].toString() == "1") {
                             customSnackbarPremium(
                               "Success",
                               response["message"] ??

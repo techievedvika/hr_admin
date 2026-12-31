@@ -22,7 +22,7 @@ import '../modals/tour_sunday_modal.dart';
 import '../modals/vendor_modal.dart';
 
 class ApiHelper {
-  static const String baseUrl = "https://mis.17000ft.org/api/online";
+  static const String baseUrl = "https://demo.17000ft.org/api/online";
 
   /// POST with form-data (for PHP $_POST)
   static Future<Map<String, dynamic>> login(Map<String, String> body) async {
@@ -550,33 +550,36 @@ class ApiHelper {
 
   // Fetch State DA
   Future<StateDaModal?> getStateDa(
-    String empId,
-    String state,
-    String city,
-  ) async {
-    final url = Uri.parse(
-      "$baseUrl/get_stateDA?emp_id=$empId&state=$state&city=$city",
+      String empId,
+      String state,
+      String city,
+      ) async {
+    final url = Uri.parse('$baseUrl/get_stateDA').replace(
+      queryParameters: {
+        'emp_id': empId,
+        'state': state,
+        'city': city,
+      },
     );
 
     try {
       final response = await http.get(url);
+      if (response.statusCode != 200) return null;
 
-      if (response.statusCode == 200) {
-        final jsonData = jsonDecode(response.body);
-        return StateDaModal.fromJson(jsonData);
-      } else {
-        print("Server Error: ${response.statusCode}");
+      final json = jsonDecode(response.body);
+      if (json is! Map<String, dynamic> || json['status'].toString() != '1') {
+        return null;
       }
+      return StateDaModal.fromJson(json);
     } catch (e) {
-      print("Exception in getStatesDa: $e");
+      print('Exception in getStateDa: $e');
+      return null;
     }
-
-    return null;
   }
-
-  Future<dynamic> insertDailyAllowance({
+  Future<Map<String, dynamic>?> insertDailyAllowance({
     required String stateName,
     required String tourType,
+    required String category,
     required String isMeal,
     required String distName,
     required String blockName,
@@ -593,54 +596,56 @@ class ApiHelper {
     required List<Map<String, dynamic>> dayNightJson,
   }) async {
     try {
-      var uri = Uri.parse("$baseUrl/store-daily-allowance");
+      final uri = Uri.parse("$baseUrl/store-daily-allowance");
 
-      var request = http.MultipartRequest("POST", uri);
+      final request = http.MultipartRequest("POST", uri);
+
       request.headers['Accept'] = 'application/json';
 
-      // -------------------------
-      // ADD FORM FIELDS
-      // -------------------------
+      // -------------------- FORM FIELDS --------------------
+
       request.fields.addAll({
         "tour_type": tourType,
-        "meals": isMeal.toString(),
+        "category": category,
+        "meals": isMeal,
         "state_name": stateName,
         "dist_name": distName,
         "block_name": blockName,
-
         "datefrom": dateFrom,
         "dateto": dateTo,
-
         "amount": amount,
         "place": place,
         "purpose": purpose,
-
         "tour_id": tourId,
         "userid": userId,
-
         "remarks": remarks,
         "no_days": noDays,
         "no_nights": noNights,
-
         "location": jsonEncode(dayNightJson),
       });
 
-      var response = await request.send();
-      var responseData = await response.stream.bytesToString();
+      // -------------------- API REQUEST --------------------
 
-      if (response.statusCode == 200) {
-        return jsonDecode(responseData);
+      final response = await request.send();
+      final responseData = await response.stream.bytesToString();
+
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        final data = jsonDecode(responseData);
+
+        if (data is Map<String, dynamic>) {
+          return data;
+        }
       } else {
-        print("❌ Error: ${response.statusCode}");
+        print("Error: ${response.statusCode}");
         print("Response: $responseData");
-        return null;
       }
+
+      return null;
     } catch (e) {
-      print("❌ Exception: $e");
+      print("Exception in insertDailyAllowance: $e");
       return null;
     }
   }
-
   Future<dynamic> insertTrf({
     required String travelDate,
     required String travelFrom,

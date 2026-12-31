@@ -2,7 +2,7 @@ name: online17000ft_new
 description: "A new Flutter project."
 publish_to: 'none'
 
-version: 1.6.0+16
+version: 1.6.0+15
 environment:
   sdk: ^3.7.0
 
@@ -21,7 +21,7 @@ dependencies:
   dropdown_search: ^5.0.5
   image_picker: ^1.2.1
   permission_handler: ^12.0.1
-  font_awesome_flutter: ^11.0.0
+  font_awesome_flutter: ^10.9.1
   device_info_plus: ^12.3.0
   share_plus: ^12.0.0
   intl: ^0.20.2
@@ -38,7 +38,6 @@ dev_dependencies:
 
   # ADD THIS
   flutter_launcher_icons: ^0.13.1
-  flutter_native_splash: ^2.4.4
 
 flutter:
   uses-material-design: true
@@ -50,14 +49,4 @@ flutter:
 flutter_launcher_icons:
   android: true
   ios: true
-  image_path: "assets/logo.png"
-  remove_alpha_ios: true
-
-flutter_native_splash:
-  color: "#ffffff"  # Set to your desired background color (hex)
-  image: assets/logo.png
-
-  # Optional: Configure Android 12+ splash screen
-  android_12:
-    image: assets/logo.png
-    color: "#ffffff"
+  image_path: "assets/logo_17000ft.png"
